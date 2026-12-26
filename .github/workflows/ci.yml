@@ -1,0 +1,35 @@
+# Tests on every push and pull request (separate from the nightly notes update).
+name: Tests
+
+on:
+  push:
+    paths-ignore: ["site/tools/rag/text/**", "site/assets/js/catalog.js", "site/tools/*drive-tree.tsv"]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pytest numpy
+      - run: python -m pytest -q tests
+
+  java:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: search-api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -q verify

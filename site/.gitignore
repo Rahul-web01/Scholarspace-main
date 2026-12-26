@@ -1,0 +1,10 @@
+# Extracted note text, rebuilt by tools/rag/extract_text.py
+tools/rag/.cache/
+__pycache__/
+*.pyc
+tools/rag/.model/
+# The search index is published as a GitHub release asset, not committed (see tools/fetch_index.py)
+api/_rag/index.db
+api/_rag/model/
+# Written nightly by tools/suggest_subjects.py and copied to Postgres; not committed
+tools/subject-suggestions.json
