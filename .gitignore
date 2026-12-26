@@ -3,3 +3,5 @@ __MACOSX/
 .DS_Store
 .vscode/
 *.class
+# Java build output
+target/
