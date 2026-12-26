@@ -102,6 +102,21 @@ def test_keyword_search_still_works_without_the_encoder(search_mod):
     assert out["results"][0]["title"] == "DBMS Notes"
 
 
+def test_subject_abbreviations_come_from_subject_ids(search_mod):
+    words = search_mod.subject_words(search_mod.db())
+    assert words["os"] == {"os"}          # id "os", name "Operating Systems"
+    assert "econ" in words and "ml" not in words  # aliases only for subjects that exist
+
+
+def test_subject_abbreviation_boosts_instead_of_matching(search_mod):
+    con = search_mod.db()
+    assert search_mod.split_subject_words(con, ["round", "robin", "os"]) == (["round", "robin"], {"os"})
+    assert search_mod.split_subject_words(con, ["os"]) == (["os"], set())  # alone, it is still searched for
+    res = search_mod.search("dispatcher in os", mode="bm25")
+    assert res["terms"] == ["dispatcher"]
+    assert all(r["subjectId"] == "os" for r in res["results"])
+
+
 def test_no_terms_returns_empty():
     assert search.search("what is the") == {"terms": [], "keyPoints": [], "results": []}
 
