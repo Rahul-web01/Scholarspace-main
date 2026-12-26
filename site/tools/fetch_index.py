@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Download the latest search index (the "search-index" GitHub release asset) into api/_rag/index.db, and the
-question encoder (bge-small-en-v1.5, 34 MB, from Hugging Face) into api/_rag/model/.
+"""Download the latest search index (the "search-index" GitHub release asset) into api/_rag/index.db, and, for
+local runs, the question encoder (bge-small-en-v1.5, 34 MB, from Hugging Face) into api/_rag/model/.
 
 Runs as Vercel's build command, so the index is bundled with the search function without being committed to Git.
+On Vercel the model is NOT bundled: numpy + onnxruntime + index + model would pass the 225 MB function limit, so
+api/search.py downloads the model into /tmp on a cold start instead (about a second from inside AWS).
 The nightly GitHub Action uploads a new index to the release before it pushes, and every push redeploys.
 If a download fails the build still succeeds: api/search.py then downloads what is missing itself on first use.
 """
@@ -32,7 +34,10 @@ def fetch_model():
 
 
 def main():
-    fetch_model()
+    if os.environ.get("VERCEL"):
+        print("on Vercel: the search function downloads the question encoder at run time")
+    else:
+        fetch_model()
     if os.path.exists(OUT) and os.environ.get("KEEP_LOCAL_INDEX"):
         print("keeping the local index")
         return 0
