@@ -1,0 +1,5 @@
+# Not needed by the deployed site (keep tools/fetch_index.py: the build runs it)
+tests/
+tools/rag/text/
+tools/rag/.cache/
+tools/rag/.model/

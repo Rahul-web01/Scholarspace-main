@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Unlinked files | ScholarSpace admin</title>
+  <style>
+    :root { --p: #4f46e5; --bg: #f6f7fb; --card: #fff; --line: #e5e7eb; --muted: #6b7280; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: #111827; }
+    main { max-width: 920px; margin: 0 auto; padding: 32px 16px; }
+    h1 { margin: 0 0 4px; font-size: 1.5rem; }
+    .muted { color: var(--muted); }
+    .bar { display: flex; gap: 8px; margin: 20px 0; }
+    input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+    input { flex: 1; }
+    button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--p); background: #fff; color: var(--p); cursor: pointer; }
+    button.primary { background: var(--p); color: #fff; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .card.done { opacity: .65; }
+    .path { font-weight: 600; overflow-wrap: anywhere; }
+    .why { font-size: .82rem; color: var(--muted); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+    .msg { padding: 10px 12px; border-radius: 8px; background: #fef3c7; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Files that need a subject</h1>
+  <p class="muted">The nightly job found these Drive files that no subject owns yet and guessed where each belongs. One click confirms a guess; the file appears on the site after the next nightly run.</p>
+  <form class="bar" id="login">
+    <input id="token" type="password" placeholder="Admin token" autocomplete="current-password" aria-label="Admin token">
+    <button class="primary">Show files</button>
+  </form>
+  <div id="out"></div>
+</main>
+<script>
+(function () {
+  var out = document.getElementById("out"), tokenInput = document.getElementById("token"), subjects = [];
+  tokenInput.value = sessionStorage.getItem("ss-admin") || "";
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ "X-Admin-Token": tokenInput.value, "Content-Type": "application/json" }, opts.headers || {});
+    return fetch(path, opts).then(function (r) { if (!r.ok) throw new Error(r.status === 403 ? "Wrong admin token." : "HTTP " + r.status); return r.json(); });
+  }
+  function nameOf(id) { var s = subjects.filter(function (x) { return x.id === id; })[0]; return s ? s.name : id; }
+  function render(items) {
+    if (!items.length) { out.innerHTML = '<p class="msg">Nothing to do: every Drive file belongs to a subject.</p>'; return; }
+    out.innerHTML = items.map(function (it) {
+      var sug = JSON.parse(it.suggestions || "[]");
+      var buttons = sug.map(function (s, i) {
+        return '<button class="' + (i === 0 ? "primary" : "") + '" data-file="' + esc(it.fileId) + '" data-subject="' + esc(s.subject) + '" title="' + esc(s.why) + '">' +
+          esc(s.name) + " (" + Math.round(s.confidence * 100) + "%)</button>";
+      }).join("");
+      var other = '<select data-file="' + esc(it.fileId) + '"><option value="">Other subject…</option>' +
+        subjects.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.name) + "</option>"; }).join("") + "</select>";
+      var why = sug.length ? '<div class="why">Best guess because: ' + esc(sug[0].why) + "</div>" : '<div class="why">No guess. Pick a subject.</div>';
+      var state = it.confirmed ? '<div class="row"><strong>Confirmed: ' + esc(nameOf(it.confirmed)) + '</strong><button data-undo="' + esc(it.fileId) + '">Undo</button></div>' :
+        '<div class="row">' + buttons + other + "</div>";
+      return '<div class="card' + (it.confirmed ? " done" : "") + '"><div class="path">' + esc(it.path) + "</div>" + why + state +
+        '<div class="why"><a href="https://drive.google.com/file/d/' + encodeURIComponent(it.fileId) + '/view" target="_blank" rel="noopener">Open on Drive</a></div></div>';
+    }).join("");
+  }
+  function load() {
+    sessionStorage.setItem("ss-admin", tokenInput.value);
+    out.innerHTML = '<p class="muted">Loading…</p>';
+    api("/admin/api/subjects").then(function (s) { subjects = s; return api("/admin/api/suggestions"); })
+      .then(render).catch(function (e) { out.innerHTML = '<p class="msg">' + esc(e.message) + "</p>"; });
+  }
+  function confirm(fileId, subjectId) {
+    api("/admin/api/mapping", { method: "POST", body: JSON.stringify({ fileId: fileId, subjectId: subjectId }) }).then(load)
+      .catch(function (e) { alert(e.message); });
+  }
+  document.getElementById("login").addEventListener("submit", function (e) { e.preventDefault(); load(); });
+  out.addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.undo) api("/admin/api/mapping/" + encodeURIComponent(b.dataset.undo), { method: "DELETE" }).then(load);
+    else if (b.dataset.subject) confirm(b.dataset.file, b.dataset.subject);
+  });
+  out.addEventListener("change", function (e) { if (e.target.tagName === "SELECT" && e.target.value) confirm(e.target.dataset.file, e.target.value); });
+  if (tokenInput.value) load();
+})();
+</script>
+</body>
+</html>

@@ -1,10 +1,15 @@
 # Every night (and whenever you press "Run workflow" on the Actions tab):
-#   1. re-read both public Drive folders and rebuild the site's file list,
-#   2. fetch the approved student uploads,
+#   1. fetch the subjects confirmed on the search API's admin page (if the Java API is set up),
+#   2. re-read both public Drive folders and rebuild the site's file list,
 #   3. extract text from new files and read new scanned / handwritten pages with OCR (free, CPU),
-#   4. rebuild the Ask Notes search index,
-#   5. commit and push if anything changed - Vercel then redeploys the site.
+#   4. rebuild the Ask Notes search index (keyword index + embeddings) and check search quality,
+#   5. publish the index as the "search-index" release asset (it is NOT committed: a 50 MB binary in every
+#      commit would grow the repository forever), copy it to Postgres for the Java API,
+#   6. commit and push the small text changes - Vercel then redeploys and downloads the new index.
 # Text that was already read is kept in tools/rag/text/, so each run only reads what is new.
+#
+# Optional repository secrets (Settings > Secrets and variables > Actions):
+#   DATABASE_URL     Postgres (with pgvector) for the Java search API, e.g. postgresql://user:pass@host/db?sslmode=require
 name: Update notes and search
 
 on:
@@ -25,7 +30,10 @@ jobs:
     timeout-minutes: 350
     defaults:
       run:
-        working-directory: scholarspace main
+        working-directory: site
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,19 +45,32 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q poppler-utils wamerican
-          pip install -q rapidocr onnxruntime opencv-python-headless
+          pip install -q rapidocr onnxruntime opencv-python-headless numpy "psycopg[binary]"
+
+      # bge-small model and the embeddings of passages already seen: each run embeds only new passages.
+      # The run id in the key saves a fresh cache every night; restore-keys picks up the latest one.
+      - name: Restore the embedding model and cache
+        uses: actions/cache@v4
+        with:
+          path: site/tools/rag/.model
+          key: embeddings-bge-small-${{ github.run_id }}
+          restore-keys: embeddings-bge-small-
+
+      - name: Fetch subjects confirmed on the admin page
+        run: python3 tools/rag/sync_postgres.py subjects
 
       - name: Re-read the Drive folders and rebuild the file list
         run: |
           python3 tools/crawl_drive.py 1KDEa-DkdkNl6FuhUDO9upWKTaSeQlRNC tools/drive-tree.tsv
           python3 tools/crawl_drive.py 1GhW9UVlo35eLvbHPEsSv4NiCul0hkml6 tools/bba-drive-tree.tsv
           python3 tools/build_catalog.py | tee catalog.log || true
+          python3 tools/suggest_subjects.py | tee suggestions.log
           if grep -q "NOT LINKED\|PROBLEM" catalog.log; then
             echo "### Files that need a subject" >> "$GITHUB_STEP_SUMMARY"
-            echo "Add these to SUBJECTS in tools/build_catalog.py so they appear on the site:" >> "$GITHUB_STEP_SUMMARY"
+            echo "Confirm a subject for each on the search API's /admin/subjects.html page (or add it to SUBJECTS in tools/build_catalog.py):" >> "$GITHUB_STEP_SUMMARY"
             grep "NOT LINKED\|PROBLEM" catalog.log | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
           fi
-          rm catalog.log
+          rm catalog.log suggestions.log
 
       - name: Extract text from new files
         run: |
@@ -57,21 +78,34 @@ jobs:
           python3 tools/rag/extract_text.py
 
       - name: Read new scanned and handwritten pages (OCR)
-        run: python3 tools/rag/ocr_pages.py --max-minutes 290
+        run: python3 tools/rag/ocr_pages.py --max-minutes 280
 
-      - name: Rebuild the search index
+      - name: Rebuild the search index and check its quality
         run: |
           python3 tools/rag/text_store.py pack
           python3 tools/rag/build_index.py | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "### Search quality" >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/rag/evaluate.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the index as a release asset
+        run: |
+          gh release view search-index >/dev/null 2>&1 || gh release create search-index --latest=false \
+            --title "Search index (updated nightly)" \
+            --notes "api/_rag/index.db for Ask Notes, rebuilt every night by the Update notes and search workflow. Vercel downloads it at build time."
+          gh release upload search-index api/_rag/index.db --clobber
+
+      - name: Copy the index to Postgres for the Java API
+        if: env.DATABASE_URL != ''
+        run: python3 tools/rag/sync_postgres.py index
 
       - name: Publish changes
         run: |
           git config user.name "scholarspace-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add tools/drive-tree.tsv tools/bba-drive-tree.tsv assets/js/catalog.js tools/rag/text api/_rag/index.db
-          if [ -f tools/rag/community.json ]; then git add tools/rag/community.json; fi
+          git add tools/drive-tree.tsv tools/bba-drive-tree.tsv assets/js/catalog.js tools/rag/text
+          for f in tools/rag/community.json tools/subject-map.tsv; do if [ -f "$f" ]; then git add "$f"; fi; done
           if git diff --cached --quiet; then
-            echo "Nothing new tonight." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "No new files tonight (the index release was refreshed anyway)." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git commit -q -m "Update notes and search index"
