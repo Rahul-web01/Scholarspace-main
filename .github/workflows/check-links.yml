@@ -1,0 +1,45 @@
+# Every Monday: check that every Drive file on the site still opens, and keep one issue listing the broken ones.
+name: Check Drive links
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check every file
+        id: check
+        run: |
+          set +e
+          python3 tools/check_links.py report.md
+          echo "broken=$?" >> "$GITHUB_OUTPUT"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Open or update the issue
+        run: |
+          gh label create broken-links --color d73a4a --description "Drive files that no longer open" 2>/dev/null || true
+          issue=$(gh issue list --label broken-links --state open --json number --jq '.[0].number')
+          if [ "${{ steps.check.outputs.broken }}" = "1" ]; then
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --body-file report.md
+            else
+              gh issue create --title "Broken Drive links" --label broken-links --body-file report.md
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "All Drive files open again."
+          fi

@@ -1,0 +1,25 @@
+# Render Blueprint for the Java search API (free web service). Render > New > Blueprint > pick this repository.
+# Set DATABASE_URL / DATABASE_USER / DATABASE_PASSWORD to your free Postgres (Neon or Supabase, both have pgvector).
+services:
+  - type: web
+    name: scholarspace-search-api
+    runtime: docker
+    plan: free
+    rootDir: search-api
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://scholarspace-main.vercel.app

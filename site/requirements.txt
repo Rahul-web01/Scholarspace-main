@@ -1,0 +1,4 @@
+# Meaning (vector) search: numpy + onnxruntime run the bge-small question encoder.
+# Without them, search falls back to keywords only.
+numpy>=1.26
+onnxruntime>=1.20
