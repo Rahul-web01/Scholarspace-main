@@ -109,6 +109,8 @@ def search_mod(index_path):
     import search
     search.open_db(index_path)
     search._encoder = FakeEncoder()
+    search._subject_words = None
     yield search
     search._db = None
     search._encoder = None
+    search._subject_words = None

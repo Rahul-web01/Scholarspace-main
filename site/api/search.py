@@ -232,11 +232,50 @@ def snippet_around(sents, best):
     return snippet, lo, hi
 
 
-def weighted(fused, meta, quality, query, subject=None):
+# Words people use for a subject ("dbms", "os", "ml"). In "normalization in dbms" the abbreviation is all over every
+# DBMS passage, so as a keyword it outranks "normalization". It chooses the subject instead: it is left out of the
+# keyword match and that subject's passages get SUBJECT_BOOST. Abbreviations come from subject ids (itm-dbms).
+SUBJECT_BOOST = 1.5
+ALIASES = {"ml": "machine-learning", "ai": "artificial-intelligence", "cn": "computer-networks",
+           "dsa": "data-structures", "toc": "automata", "cd": "compiler-design", "se": "software-engineering"}
+NOT_ABBREVIATIONS = {"itm", "bba", "maths", "chemistry", "engine", "system", "startup"}
+_subject_words = None
+
+
+def subject_words(con):
+    """{word: {subject ids}} for abbreviations that name a subject."""
+    global _subject_words
+    with _lock:
+        if _subject_words is None:
+            words = {}
+            for sid, name in con.execute("SELECT DISTINCT subject_id, subject FROM files"):
+                name_words = set(re.findall(r"[a-z]+", (name or "").lower()))
+                for t in (sid or "").split("-"):
+                    if 2 <= len(t) <= 5 and t.isalpha() and t not in name_words and t not in NOT_ABBREVIATIONS:
+                        words.setdefault(t, set()).add(sid)
+                for alias, suffix in ALIASES.items():
+                    if sid and (sid == suffix or sid.endswith("-" + suffix)):
+                        words.setdefault(alias, set()).add(sid)
+            _subject_words = words
+        return _subject_words
+
+
+def split_subject_words(con, terms):
+    """(keyword terms, subject ids to boost): subject abbreviations move out of the terms, unless nothing is left."""
+    known = subject_words(con)
+    named = [t for t in terms if t.lower() in known]
+    rest = [t for t in terms if t.lower() not in known]
+    if not named or not rest:
+        return terms, set()
+    return rest, set().union(*(known[t.lower()] for t in named))
+
+
+def weighted(fused, meta, quality, query, subject=None, boost=frozenset()):
     """[(score, chunk id)] best first: syllabus and papers lower, noisy OCR lower, optional subject filter."""
     wants_papers = bool(re.search(r"\b(question|paper|pyq|exam|important)\b", query.lower()))
     weight = {"syllabus": 0.45, "papers": 1.0 if wants_papers else 0.8}
-    return sorted(((score * weight.get(meta[cid][7], 1.0) * (0.6 + 0.4 * (quality.get(cid) or 1.0)), cid)
+    return sorted(((score * weight.get(meta[cid][7], 1.0) * (0.6 + 0.4 * (quality.get(cid) or 1.0))
+                    * (SUBJECT_BOOST if meta[cid][3] in boost else 1.0), cid)
                    for cid, score in fused.items() if cid in meta and (not subject or meta[cid][3] == subject)),
                   key=lambda r: -r[0])
 
@@ -246,6 +285,9 @@ def search(query, subject=None, mode="hybrid", con=None):
     if not terms:
         return {"terms": [], "keyPoints": [], "results": []}
     con = con or db()
+    terms, boost = split_subject_words(con, terms)
+    if subject:
+        boost = set()  # a chosen subject already filters
     fused = rank(query, con, terms, mode)
     if not fused:
         return {"terms": [stem(t) for t in terms], "keyPoints": [], "results": []}
@@ -259,7 +301,7 @@ def search(query, subject=None, mode="hybrid", con=None):
                 part):
             meta[cid] = (fid, page, text, sid, subj, course, title, kind, ocr)
             quality[cid] = q
-    ranked = weighted(fused, meta, quality, query, subject)
+    ranked = weighted(fused, meta, quality, query, subject, boost)
 
     stems = [stem(t) for t in terms]
     results, per_file, points = [], {}, []
